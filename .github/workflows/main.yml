@@ -57,7 +57,7 @@ jobs:
           body: |
             Automated build from commit ${{ github.sha }}.
             Download the APK below and install it (enable "Install unknown apps").
-            This update installs in place over the current app — your data is kept.
+            This build is signed with a new key. Uninstall the old app once, then install this APK.
           files: app/build/outputs/apk/release/app-release.apk
           draft: false
           prerelease: false
