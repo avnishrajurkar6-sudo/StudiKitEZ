@@ -4,6 +4,7 @@ import android.content.Context
 import android.provider.Settings
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +28,9 @@ class SessionStore(private val context: Context) {
     val positions = stringPreferencesKey("positions")
     val fcmToken = stringPreferencesKey("fcm_token")
     val lastNotificationsRead = stringPreferencesKey("notifications_read_at")
+    val trialUntil = longPreferencesKey("trial_until")
+    val trialUsed = booleanPreferencesKey("trial_used")
+    val trialAskDismissed = booleanPreferencesKey("trial_ask_dismissed")
   }
 
   val session: Flow<Session> = context.dataStore.data.map { p ->
@@ -123,4 +127,24 @@ class SessionStore(private val context: Context) {
 
   val fcmToken: Flow<String> = context.dataStore.data.map { it[K.fcmToken].orEmpty() }
   suspend fun setFcmToken(token: String) = context.dataStore.edit { it[K.fcmToken] = token }
+
+  // ---------------- premium trial (ends by itself) ----------------
+
+  val trialUntil: Flow<Long> = context.dataStore.data.map { it[K.trialUntil] ?: 0L }
+  val trialUsed: Flow<Boolean> = context.dataStore.data.map { it[K.trialUsed] == true }
+  val trialAskDismissed: Flow<Boolean> = context.dataStore.data.map { it[K.trialAskDismissed] == true }
+
+  /** Starts a one-time 7-day trial. The end time is stored, so access ends
+      by itself when the clock passes it (even after a restart). */
+  suspend fun startTrial(days: Int = 7): Long {
+    val until = System.currentTimeMillis() + days * 24L * 60L * 60L * 1000L
+    context.dataStore.edit {
+      it[K.trialUntil] = until
+      it[K.trialUsed] = true
+      it[K.trialAskDismissed] = true
+    }
+    return until
+  }
+
+  suspend fun dismissTrialAsk() = context.dataStore.edit { it[K.trialAskDismissed] = true }
 }
