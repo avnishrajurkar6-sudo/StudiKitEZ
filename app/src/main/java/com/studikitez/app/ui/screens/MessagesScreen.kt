@@ -3,6 +3,8 @@
 package com.studikitez.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -16,7 +18,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -131,12 +136,19 @@ fun MessagesScreen(
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       item {
+        val bar = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { bar.animateTo(1f, tween(650, easing = FastOutSlowInEasing)) }
         Row(Modifier.enterFade(0), verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
             Text("Messages", style = MaterialTheme.typography.displayLarge, fontSize = 38.sp)
             Text(
               "Chats, study groups and calls.",
               color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.5.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            Box(
+              Modifier.height(4.dp).width((58 * bar.value).dp)
+                .clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
             )
           }
           IconButton(
@@ -503,11 +515,19 @@ fun ChatScreen(
         )
       }
       if (otherUid.isNotBlank()) {
-        IconButton(onClick = { call(false) }, enabled = !startingCall) {
-          Icon(Icons.Rounded.Call, contentDescription = "Voice call", tint = MaterialTheme.colorScheme.primary)
-        }
-        IconButton(onClick = { call(true) }, enabled = !startingCall) {
-          Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = MaterialTheme.colorScheme.primary)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+          ChatCallPill(
+            icon = Icons.Rounded.Call,
+            label = "Voice",
+            enabled = !startingCall,
+            onClick = { call(false) },
+          )
+          ChatCallPill(
+            icon = Icons.Rounded.Videocam,
+            label = "Video",
+            enabled = !startingCall,
+            onClick = { call(true) },
+          )
         }
       }
     }
@@ -580,6 +600,42 @@ fun ChatScreen(
         )
       }
     }
+  }
+}
+
+@Composable
+private fun ChatCallPill(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  label: String,
+  enabled: Boolean,
+  onClick: () -> Unit,
+) {
+  val interaction = remember { MutableInteractionSource() }
+  val pressed by interaction.collectIsPressedAsState()
+  val scale by animateFloatAsState(
+    if (pressed) 0.92f else 1f,
+    spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+    label = "chat-call-$label",
+  )
+  Row(
+    Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+      .clip(RoundedCornerShape(50))
+      .background(MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 0.14f else 0.06f))
+      .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
+      .padding(horizontal = 10.dp, vertical = 7.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Icon(
+      icon, contentDescription = "$label call",
+      tint = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.5f),
+      modifier = Modifier.size(15.dp),
+    )
+    Spacer(Modifier.width(4.dp))
+    Text(
+      label,
+      color = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.5f),
+      fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+    )
   }
 }
 
