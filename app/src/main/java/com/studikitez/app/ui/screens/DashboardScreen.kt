@@ -1,5 +1,6 @@
 package com.studikitez.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -82,6 +83,7 @@ fun DashboardScreen(
   @Suppress("UNUSED_PARAMETER") onOpenPlayer: (ContentItem) -> Unit,
   onNotifications: () -> Unit,
   onAppearance: () -> Unit,
+  onPremium: () -> Unit,
 ) {
   val ui by vm.ui.collectAsStateWithLifecycle()
   val profile = ui.profile
@@ -113,7 +115,7 @@ fun DashboardScreen(
             Text(greeting, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             EffectText(
               text = profile?.displayName?.takeIf { it.isNotBlank() } ?: ui.session.firstName,
-              effectId = if (profile?.hasPremium == true) profile.profileEffect else "none",
+              effectId = ui.activeEffect,
               design = ui.design,
               style = MaterialTheme.typography.titleLarge,
               modifier = Modifier.fillMaxWidth(),
@@ -154,6 +156,50 @@ fun DashboardScreen(
             best = profile?.bestStreak ?: 0,
             onAppearance = onAppearance,
           )
+        }
+      }
+
+      item {
+        AnimatedVisibility(visible = !ui.hasPremiumAccess || ui.isTrial) {
+          GlassCard(Modifier.fillMaxWidth().enterFade(120), padding = 14.dp, onClick = onPremium) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Box(
+                Modifier.size(40.dp).clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+              }
+              Spacer(Modifier.width(12.dp))
+              Column(Modifier.weight(1f)) {
+                Text(
+                  when {
+                    ui.isTrial -> "Free trial active"
+                    ui.trialUsed -> "Premium"
+                    else -> "7 days free trial?"
+                  },
+                  style = MaterialTheme.typography.titleMedium, fontSize = 14.sp,
+                )
+                Text(
+                  when {
+                    ui.isTrial -> "${ui.trialDaysLeft} ${if (ui.trialDaysLeft == 1) "day" else "days"} left. It ends by itself."
+                    ui.trialUsed -> "See your Premium perks"
+                    else -> "Try every Premium perk free. It ends by itself."
+                  },
+                  color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp,
+                )
+              }
+              Pill(
+                when {
+                  ui.isTrial -> "${ui.trialDaysLeft}d left"
+                  ui.trialUsed -> "Open"
+                  else -> "Start"
+                },
+                filled = true,
+                onClick = onPremium,
+              )
+            }
+          }
         }
       }
 
@@ -209,17 +255,29 @@ fun DashboardScreen(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
               Text(
-                if (profile?.hasPremium == true) "Premium is active" else "Go Premium",
+                when {
+                  ui.isTrial -> "Free trial active"
+                  ui.hasPremiumAccess -> "Premium is active"
+                  else -> "Go Premium"
+                },
                 style = MaterialTheme.typography.titleMedium,
               )
               Text(
-                if (profile?.hasPremium == true) "Name effects, icon packs and frames are unlocked."
-                else "Name effects, icon packs, frames and badges.",
+                if (ui.hasPremiumAccess) "Name effects, Premium themes, icon packs and badges are unlocked."
+                else "Name effects, Premium themes, icon packs and badges.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
               )
             }
-            Pill(if (profile?.hasPremium == true) "Active" else "See", filled = true, onClick = onAppearance)
+            Pill(
+              when {
+                ui.isTrial -> "${ui.trialDaysLeft}d"
+                ui.hasPremiumAccess -> "Active"
+                else -> "See"
+              },
+              filled = true,
+              onClick = onPremium,
+            )
           }
         }
       }
