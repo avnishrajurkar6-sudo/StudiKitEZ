@@ -23,6 +23,7 @@ import com.studikitez.app.security.SecurityAlert
 import com.studikitez.app.security.SecurityGuard
 import com.studikitez.app.ui.theme.ThemeCatalog
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,9 +50,37 @@ data class Ui(
   val security: SecurityAlert? = null,
   val pendingCall: PendingCall? = null,
   val policy: Policy = Policy(),
+  val trialUntil: Long = 0L,
+  val trialUsed: Boolean = false,
+  val trialAskDismissed: Boolean = false,
+  val nameEffect: String = "none",
+  val now: Long = System.currentTimeMillis(),
 ) {
   val theme: ThemeSpec get() = ThemeCatalog.resolve(themeId, design)
   val effects: List<NameEffect> get() = ThemeCatalog.effects(design)
+
+  /** Trial access ends by itself when the clock passes trialUntil. */
+  val trialActive: Boolean get() = trialUntil > now
+  val trialDaysLeft: Int
+    get() = if (!trialActive) 0
+    else kotlin.math.ceil((trialUntil - now) / 86_400_000.0).toInt().coerceAtLeast(1)
+
+  /** One switch for every Premium perk: server Premium, staff, or the local trial. */
+  val hasPremiumAccess: Boolean get() = profile?.hasPremium == true || trialActive
+  val isTrial: Boolean get() = trialActive && profile?.hasPremium != true
+  val premiumSource: String
+    get() = when {
+      profile?.isStaff == true -> "Studio"
+      profile?.hasPremium == true -> "Premium"
+      trialActive -> "Free trial"
+      else -> "Free"
+    }
+
+  /** Name effect that is safe to show right now. */
+  val activeEffect: String
+    get() = if (!hasPremiumAccess) "none" else
+      listOf(nameEffect, profile?.profileEffect.orEmpty())
+        .firstOrNull { it.isNotBlank() && it != "none" } ?: "none"
 }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -81,6 +110,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
           profileJob?.cancel()
           update { it.copy(gate = Gate.SIGNED_OUT, session = Session(), profile = null) }
         }
+      }
+    }
+    viewModelScope.launch {
+      store.trialUntil.collect { until -> update { it.copy(trialUntil = until, now = System.currentTimeMillis()) } }
+    }
+    viewModelScope.launch {
+      store.trialUsed.collect { used -> update { it.copy(trialUsed = used) } }
+    }
+    viewModelScope.launch {
+      store.trialAskDismissed.collect { seen -> update { it.copy(trialAskDismissed = seen) } }
+    }
+    viewModelScope.launch {
+      store.nameEffect.collect { effect -> update { it.copy(nameEffect = effect) } }
+    }
+    viewModelScope.launch {
+      var wasActive = _ui.value.trialActive
+      while (true) {
+        val now = System.currentTimeMillis()
+        update { it.copy(now = now) }
+        val active = _ui.value.trialActive
+        if (wasActive && !active) update { it.copy(toast = "Your 7-day free trial has ended") }
+        wasActive = active
+        delay(20_000)
       }
     }
     viewModelScope.launch { refreshDesign() }
@@ -253,7 +305,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
       _ui.value.pendingCall?.let { handledCalls.add(it.callId) }
       auth.signOut()
       subscribedBatches = emptySet()
-      update { Ui(gate = Gate.SIGNED_OUT, themeId = _ui.value.themeId, design = _ui.value.design, policy = _ui.value.policy) }
+      val cur = _ui.value
+      update {
+        Ui(
+          gate = Gate.SIGNED_OUT,
+          themeId = cur.themeId,
+          design = cur.design,
+          policy = cur.policy,
+          trialUntil = cur.trialUntil,
+          trialUsed = cur.trialUsed,
+          trialAskDismissed = cur.trialAskDismissed,
+          nameEffect = cur.nameEffect,
+          now = System.currentTimeMillis(),
+        )
+      }
     }
   }
 
@@ -278,31 +343,75 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   // ---------------- appearance ----------------
 
   fun setTheme(id: String) {
+    val spec = ThemeCatalog.resolve(id, _ui.value.design)
+    if (spec.premium && !_ui.value.hasPremiumAccess) {
+      update { it.copy(toast = "This theme is a Premium feature") }
+      return
+    }
     viewModelScope.launch { store.setTheme(id) }
   }
 
   fun setNameEffect(effect: String) {
     val session = _ui.value.session
     val profile = _ui.value.profile
-    if (!session.signedIn) return
-    if (!profile.hasPremiumAccessSafe() && effect != "none") {
+    if (!_ui.value.hasPremiumAccess && effect != "none") {
       update { it.copy(toast = "Name effects are a Premium feature") }
       return
     }
     viewModelScope.launch {
+      // Save on this device first so the effect works even if the network is down.
       store.setNameEffect(effect)
+      update { it.copy(nameEffect = effect) }
+      if (!session.signedIn) {
+        update { it.copy(toast = if (effect == "none") "Name effect turned off" else "Name effect applied") }
+        return@launch
+      }
       runCatching { repo.updateStyle(session.uid, effect, profile?.nameColor.orEmpty()) }
-        .onSuccess { update { it.copy(toast = "Name effect updated") } }
-        .onFailure { err -> update { it.copy(error = err.message ?: "Could not update the effect") } }
+        .onSuccess { update { it.copy(toast = if (effect == "none") "Name effect turned off" else "Name effect applied") } }
+        .onFailure { update { it.copy(toast = "Name effect applied on this device") } }
     }
   }
 
   fun changeIconPack(id: String) {
+    if (id != "default" && !_ui.value.hasPremiumAccess) {
+      update { it.copy(toast = "App icon packs are a Premium feature") }
+      return
+    }
     viewModelScope.launch {
       store.setIconPack(id)
       applyIcon(id)
       update { it.copy(toast = "App icon updated") }
     }
+  }
+
+  // ---------------- 7-day free trial ----------------
+
+  fun startTrial() {
+    if (_ui.value.hasPremiumAccess) {
+      update { it.copy(toast = "Premium is already active") }
+      return
+    }
+    if (_ui.value.trialUsed) {
+      update { it.copy(toast = "The free trial was already used") }
+      return
+    }
+    viewModelScope.launch {
+      val until = store.startTrial(7)
+      update {
+        it.copy(
+          trialUntil = until,
+          trialUsed = true,
+          trialAskDismissed = true,
+          now = System.currentTimeMillis(),
+          toast = "7-day free trial started. Enjoy Premium",
+        )
+      }
+    }
+  }
+
+  fun dismissTrialAsk() {
+    update { it.copy(trialAskDismissed = true) }
+    viewModelScope.launch { store.dismissTrialAsk() }
   }
 
   private fun applyIcon(id: String) {
