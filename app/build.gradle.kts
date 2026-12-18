@@ -18,8 +18,9 @@ android {
     minSdk = 24
     targetSdk = 36
     val releaseNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-    versionCode = releaseNumber ?: 24
-    versionName = releaseNumber?.let { "2.$it" } ?: "2.0"
+    // Always stay above the previously installed build (v31+).
+    versionCode = 100 + (releaseNumber ?: 0)
+    versionName = "3.${releaseNumber ?: 0}"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
