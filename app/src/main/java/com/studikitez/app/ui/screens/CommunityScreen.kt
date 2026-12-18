@@ -3,14 +3,19 @@
 package com.studikitez.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +99,8 @@ fun CommunityScreen(vm: MainViewModel, onOpenChat: (ThreadSummary) -> Unit) {
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       item {
+        val bar = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { bar.animateTo(1f, tween(650, easing = FastOutSlowInEasing)) }
         Row(Modifier.enterFade(0), verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
             Text("Community", style = MaterialTheme.typography.displayLarge, fontSize = 38.sp)
@@ -100,10 +108,23 @@ fun CommunityScreen(vm: MainViewModel, onOpenChat: (ThreadSummary) -> Unit) {
               "Notes, wins and questions from learners like you.",
               color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.5.sp,
             )
+            Spacer(Modifier.height(8.dp))
+            Box(
+              Modifier.height(4.dp).width((58 * bar.value).dp)
+                .clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
+            )
           }
+          val addInteraction = remember { MutableInteractionSource() }
+          val addPressed by addInteraction.collectIsPressedAsState()
+          val addScale by animateFloatAsState(
+            if (addPressed) 0.88f else 1f,
+            spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+            label = "new-post-button",
+          )
           Box(
-            Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
-              .combinedClickable(onClick = { composing = true }),
+            Modifier.size(48.dp).graphicsLayer { scaleX = addScale; scaleY = addScale }
+              .clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+              .combinedClickable(interactionSource = addInteraction, indication = null, onClick = { composing = true }),
             contentAlignment = Alignment.Center,
           ) {
             Icon(Icons.Rounded.Add, contentDescription = "New post", tint = MaterialTheme.colorScheme.onPrimary)
@@ -200,9 +221,9 @@ fun CommunityScreen(vm: MainViewModel, onOpenChat: (ThreadSummary) -> Unit) {
                   name = profile?.displayName ?: ui.session.name,
                   title = title,
                   body = body,
-                  effect = if (profile?.hasPremium == true) profile.profileEffect else "none",
+                  effect = ui.activeEffect,
                   color = profile?.nameColor.orEmpty(),
-                  premium = profile?.hasPremium == true,
+                  premium = ui.hasPremiumAccess,
                 )
               }.onSuccess {
                 composing = false
@@ -220,7 +241,7 @@ fun CommunityScreen(vm: MainViewModel, onOpenChat: (ThreadSummary) -> Unit) {
           shape = RoundedCornerShape(16.dp),
         ) {
           if (posting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-          else Text(if (ui.profile?.hasPremium == true) "Share with your style" else "Share", fontWeight = FontWeight.Bold)
+          else Text(if (ui.hasPremiumAccess) "Share with your style" else "Share", fontWeight = FontWeight.Bold)
         }
         TextButton(onClick = { composing = false }, modifier = Modifier.fillMaxWidth()) {
           Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
