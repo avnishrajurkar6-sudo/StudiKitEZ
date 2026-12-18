@@ -54,6 +54,7 @@ data class CallState(
   val participants: List<CallParticipant> = emptyList(),
   val local: SurfaceViewRenderer? = null,
   val muted: Boolean = false,
+  val videoMode: Boolean = false,
   val cameraOn: Boolean = true,
   val speaker: Boolean = true,
   val error: String? = null,
@@ -73,15 +74,18 @@ class CallManager(
   private val invite: CallInvite,
   private val selfUid: String,
   private val selfName: String,
-  private val video: Boolean,
+  initialVideo: Boolean,
 ) {
   private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+  private var videoMode: Boolean = initialVideo
+  private val videoTrackPeers = HashSet<String>()
 
   private val _state = MutableStateFlow(
     CallState(
       status = if (invite.incoming) "ringing" else "connecting",
-      cameraOn = video,
+      videoMode = initialVideo,
+      cameraOn = initialVideo,
     )
   )
   val state: StateFlow<CallState> = _state.asStateFlow()
@@ -180,6 +184,38 @@ class CallManager(
     _state.value = _state.value.copy(cameraOn = next)
   }
 
+  /** Voice call -> video call. Turns on the camera and renegotiates every
+      peer once; the room doc change also tells the other side to turn on
+      its camera. */
+  fun enableVideo() {
+    if (closed || videoMode) return
+    enableVideoInternal()
+    Graph.scope.launch { runCatching { Graph.repo.updateCallVideo(invite.callId, true) } }
+  }
+
+  private fun enableVideoInternal() {
+    if (closed || videoMode) return
+    videoMode = true
+    ensureVideoTrack()
+    _state.value = _state.value.copy(videoMode = true, cameraOn = true, local = localRenderer ?: _state.value.local)
+    peers.values.forEach { peer -> addVideoTrackTo(peer) }
+    if (accepted) {
+      peers.forEach { (uid, peer) ->
+        if (selfUid < uid) {
+          peer.offering = false
+          offer(peer)
+        }
+      }
+    }
+  }
+
+  private fun addVideoTrackTo(peer: Peer) {
+    val track = videoTrack ?: return
+    val pc = peer.pc ?: return
+    if (!videoTrackPeers.add(peer.uid)) return
+    runCatching { pc.addTrack(track, listOf("sk-stream")) }
+  }
+
   fun toggleSpeaker() {
     val next = !_state.value.speaker
     audioManager?.let { am ->
@@ -225,6 +261,7 @@ class CallManager(
     runCatching { capturer?.stopCapture() }
     runCatching { capturer?.dispose() }
     runCatching { helper?.dispose() }
+    videoTrackPeers.clear()
     runCatching { videoTrack?.dispose() }
     runCatching { videoSource?.dispose() }
     runCatching { audioTrack?.dispose() }
@@ -268,30 +305,41 @@ class CallManager(
       _state.value = _state.value.copy(local = renderer)
     }
 
-    if (video) {
-      val source = f.createVideoSource(false)
-      videoSource = source
-      videoTrack = f.createVideoTrack("video0", source).apply {
-        setEnabled(true)
-        addSink(localRenderer)
-      }
-      val enumerator: CameraEnumerator = Camera2Enumerator(context)
-      val name = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
-        ?: enumerator.deviceNames.firstOrNull()
-      if (name != null) {
-        val cap = enumerator.createCapturer(name, null)
-        capturer = cap
-        val thread = SurfaceTextureHelper.create("sk-capture", eglBase.eglBaseContext)
-        helper = thread
-        cap.initialize(thread, context, source.capturerObserver)
-        source.capturerObserver.onCapturerStarted(true)
-        cap.startCapture(1280, 720, 30)
-      }
-    }
+    if (videoMode) ensureVideoTrack()
 
     audioManager?.let { am ->
       am.mode = AudioManager.MODE_IN_COMMUNICATION
       am.isSpeakerphoneOn = _state.value.speaker
+    }
+  }
+
+  private fun ensureVideoTrack() {
+    if (videoTrack != null) return
+    val f = factory ?: return
+    if (localRenderer == null) {
+      localRenderer = createRenderer().also { renderer ->
+        renderer.setMirror(true)
+        _state.value = _state.value.copy(local = renderer)
+      }
+    }
+    val source = f.createVideoSource(false)
+    videoSource = source
+    val track = f.createVideoTrack("video0", source).apply {
+      setEnabled(true)
+      localRenderer?.let { addSink(it) }
+    }
+    videoTrack = track
+    val enumerator: CameraEnumerator = Camera2Enumerator(context)
+    val name = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
+      ?: enumerator.deviceNames.firstOrNull()
+    if (name != null) {
+      val cap = enumerator.createCapturer(name, null)
+      capturer = cap
+      val thread = SurfaceTextureHelper.create("sk-capture", eglBase.eglBaseContext)
+      helper = thread
+      cap.initialize(thread, context, source.capturerObserver)
+      source.capturerObserver.onCapturerStarted(true)
+      runCatching { cap.startCapture(1280, 720, 30) }
     }
   }
 
@@ -328,6 +376,7 @@ class CallManager(
           _state.value = _state.value.copy(status = "active")
         }
         syncPeers()
+        if (r.video && !videoMode) enableVideoInternal()
       }
     }
   }
@@ -358,7 +407,7 @@ class CallManager(
     peers[uid]?.let { return it }
     val f = factory ?: initFactory().let { factory!! }
     val peer = Peer(uid, name)
-    peer.renderer = if (video) createRenderer() else null
+    peer.renderer = createRenderer()
     val ice = buildIceServers()
     val config = PeerConnection.RTCConfiguration(ice).apply {
       sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -370,6 +419,7 @@ class CallManager(
     audioTrack?.let { runCatching { pc?.addTrack(it, listOf("sk-stream")) } }
     videoTrack?.let { runCatching { pc?.addTrack(it, listOf("sk-stream")) } }
     peers[uid] = peer
+    if (videoMode) addVideoTrackTo(peer)
     if (accepted) {
       _state.value = _state.value.copy(
         participants = _state.value.participants.map {
@@ -477,6 +527,7 @@ class CallManager(
             "answer" -> {
               val sdp = (doc.get("sdp") as? String).orEmpty()
               if (sdp.isNotBlank()) {
+                peer.offering = false
                 val desc = SessionDescription(SessionDescription.Type.ANSWER, sdp)
                 peer.pc?.setRemoteDescription(simpleObserver(), desc)
               }
@@ -505,6 +556,17 @@ class CallManager(
     val desc = SessionDescription(SessionDescription.Type.OFFER, sdp)
     pc.setRemoteDescription(object : SdpObserver {
       override fun onSetSuccess() {
+        peer.offering = false
+        // A renegotiation offer asks for video: add our own camera track so
+        // the answer carries video both ways, then switch the UI to video.
+        if (sdp.contains("m=video") && (!videoMode || videoTrack == null)) {
+          videoMode = true
+          ensureVideoTrack()
+          peers.values.forEach { p -> addVideoTrackTo(p) }
+          _state.value = _state.value.copy(videoMode = true, cameraOn = true, local = localRenderer ?: _state.value.local)
+        } else if (videoMode) {
+          addVideoTrackTo(peer)
+        }
         pc.createAnswer(object : SdpObserver {
           override fun onCreateSuccess(answer: SessionDescription?) {
             if (answer == null) return
