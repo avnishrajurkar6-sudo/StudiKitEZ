@@ -549,5 +549,13 @@ class FirestoreRepo(private val store: SessionStore) {
     }
   }
 
+  /** Flips a live voice room to video so both sides turn on their cameras. */
+  suspend fun updateCallVideo(callId: String, video: Boolean) {
+    runCatching {
+      db.collection("calls").document(callId)
+        .set(mapOf("video" to video), SetOptions.merge()).await()
+    }
+  }
+
   private fun random(n: Int): String = (1..n).map { "abcdefghijklmnopqrstuvwxyz0123456789".random() }.joinToString("")
 }
