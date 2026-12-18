@@ -4,7 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -119,7 +122,7 @@ fun ProfileScreen(
             Column(Modifier.weight(1f)) {
               EffectText(
                 text = profile?.displayName ?: ui.session.name.ifBlank { "Learner" },
-                effectId = if (profile?.hasPremium == true) profile.profileEffect else "none",
+                effectId = ui.activeEffect,
                 design = ui.design,
                 style = MaterialTheme.typography.headlineMedium.copy(fontSize = 21.sp),
               )
@@ -132,7 +135,8 @@ fun ProfileScreen(
               )
               Spacer(Modifier.height(6.dp))
               Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (profile?.hasPremium == true) Pill("Premium", filled = true)
+                if (ui.isTrial) Pill("Trial · ${ui.trialDaysLeft}d left", filled = true)
+                else if (ui.hasPremiumAccess) Pill("Premium", filled = true)
                 if (profile?.isStaff == true) Pill("Studio")
                 Pill("${profile?.strikes ?: 0}/3 strikes")
               }
@@ -173,14 +177,32 @@ fun ProfileScreen(
             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-              Text(if (profile?.hasPremium == true) "Premium active" else "Premium", style = MaterialTheme.typography.titleMedium)
               Text(
-                if (profile?.hasPremium == true) "All effects, frames and badges unlocked"
-                else "Name effects, frames, badges and icon packs",
+                when {
+                  ui.isTrial -> "Free trial active"
+                  ui.hasPremiumAccess -> "Premium active"
+                  else -> "Premium"
+                },
+                style = MaterialTheme.typography.titleMedium,
+              )
+              Text(
+                when {
+                  ui.isTrial -> "${ui.trialDaysLeft} ${if (ui.trialDaysLeft == 1) "day" else "days"} left · all perks unlocked"
+                  ui.hasPremiumAccess -> "All effects, themes, frames and badges unlocked"
+                  ui.trialUsed -> "Your 7-day trial has ended"
+                  else -> "7 days free trial? Name effects, themes, badges and icons"
+                },
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp,
               )
             }
-            Pill(if (profile?.hasPremium == true) "Active" else "Explore", filled = profile?.hasPremium == true)
+            Pill(
+              when {
+                ui.isTrial -> "${ui.trialDaysLeft}d"
+                ui.hasPremiumAccess -> "Active"
+                else -> "Explore"
+              },
+              filled = ui.hasPremiumAccess,
+            )
           }
         }
       }
@@ -266,20 +288,20 @@ fun ThemeSwatch(theme: ThemeSpec, selected: Boolean, onClick: () -> Unit) {
   }
 }
 
-private data class BuiltInIcon(val id: String, val name: String, val note: String)
+private data class BuiltInIcon(val id: String, val name: String, val note: String, val premium: Boolean = false)
 
 @Composable
 fun ThemeStudioScreen(vm: MainViewModel, onBack: () -> Unit, onPremium: () -> Unit) {
   val ui by vm.ui.collectAsStateWithLifecycle()
   val profile = ui.profile
-  val premium = profile?.hasPremium == true
+  val premium = ui.hasPremiumAccess
   val themes = ThemeCatalog.themes(ui.design)
   val effects = ThemeCatalog.effects(ui.design)
   val icons = listOf(
     BuiltInIcon("default", "Ink", "Classic black"),
-    BuiltInIcon("gold", "Gold", "Warm studio gold"),
-    BuiltInIcon("ice", "Ice", "Cool glacier blue"),
-    BuiltInIcon("rose", "Rose", "Soft rose quartz"),
+    BuiltInIcon("gold", "Gold", "Warm studio gold", premium = true),
+    BuiltInIcon("ice", "Ice", "Cool glacier blue", premium = true),
+    BuiltInIcon("rose", "Rose", "Soft rose quartz", premium = true),
   )
 
   Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -301,7 +323,7 @@ fun ThemeStudioScreen(vm: MainViewModel, onBack: () -> Unit, onPremium: () -> Un
           Column(Modifier.weight(1f)) {
             EffectText(
               text = profile?.displayName ?: ui.session.name.ifBlank { "Your name" },
-              effectId = if (premium) profile?.profileEffect ?: "none" else "none",
+              effectId = ui.activeEffect,
               design = ui.design,
               style = MaterialTheme.typography.titleLarge,
             )
@@ -322,10 +344,11 @@ fun ThemeStudioScreen(vm: MainViewModel, onBack: () -> Unit, onPremium: () -> Un
         Row(Modifier.fillMaxWidth().enterFade(rowIndex * 50), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           row.forEach { theme ->
             val on = theme.id == ui.themeId
+            val locked = theme.premium && !premium
             GlassCard(
               Modifier.weight(1f),
               padding = 10.dp,
-              onClick = { vm.setTheme(theme.id) },
+              onClick = { if (locked) onPremium() else vm.setTheme(theme.id) },
             ) {
               Box(
                 Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp))
@@ -334,8 +357,19 @@ fun ThemeStudioScreen(vm: MainViewModel, onBack: () -> Unit, onPremium: () -> Un
                 contentAlignment = Alignment.BottomStart,
               ) {
                 if (on) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color(theme.accent), modifier = Modifier.padding(6.dp).size(16.dp))
+                if (locked) {
+                  Icon(
+                    Icons.Rounded.Lock, contentDescription = "Premium theme",
+                    tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(14.dp)
+                      .clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).padding(2.dp),
+                  )
+                }
               }
-              Text(theme.name, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+              Text(
+                theme.name, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                color = if (locked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 6.dp),
+              )
             }
           }
           repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -351,11 +385,11 @@ fun ThemeStudioScreen(vm: MainViewModel, onBack: () -> Unit, onPremium: () -> Un
           row.forEach { effect ->
             EffectTile(
               effect = effect,
-              active = (profile?.profileEffect ?: "none") == effect.id,
+              active = ui.activeEffect == effect.id,
               locked = !premium && effect.id != "none",
               design = ui.design,
               modifier = Modifier.weight(1f),
-              onClick = { vm.setNameEffect(effect.id) },
+              onClick = { if (!premium && effect.id != "none") onPremium() else vm.setNameEffect(effect.id) },
             )
           }
           if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -369,9 +403,10 @@ fun ThemeStudioScreen(vm: MainViewModel, onBack: () -> Unit, onPremium: () -> Un
       icons.chunked(2).forEachIndexed { rowIndex, row ->
         Row(Modifier.fillMaxWidth().enterFade(rowIndex * 50), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           row.forEach { icon ->
+            val locked = icon.premium && !premium
             GlassCard(
               Modifier.weight(1f), padding = 12.dp,
-              onClick = { vm.changeIconPack(icon.id) },
+              onClick = { if (locked) onPremium() else vm.changeIconPack(icon.id) },
             ) {
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -382,10 +417,11 @@ fun ThemeStudioScreen(vm: MainViewModel, onBack: () -> Unit, onPremium: () -> Un
                   Text("S", fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.width(10.dp))
-                Column {
+                Column(Modifier.weight(1f)) {
                   Text(icon.name, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                   Text(icon.note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 9.sp, maxLines = 1)
                 }
+                if (locked) Icon(Icons.Rounded.Lock, contentDescription = "Premium icon", modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
               }
             }
           }
@@ -446,72 +482,193 @@ private fun EffectTile(
 }
 
 @Composable
-fun PremiumScreen(vm: MainViewModel, onBack: () -> Unit) {
+fun PremiumScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAppearance: () -> Unit) {
   val ui by vm.ui.collectAsStateWithLifecycle()
-  val profile = ui.profile
   val context = LocalContext.current
+  val premium = ui.hasPremiumAccess
   val perks = listOf(
-    Triple("✨", "Animated name effects", "Shine, glow and colour names everywhere."),
-    Triple("🖼️", "Frames and badges", "Stand out on the leaderboard and in community posts."),
-    Triple("🎨", "Icon packs", "Change the launcher icon to match your theme."),
-    Triple("📣", "Priority support", "Your studio messages are answered first."),
+    Triple("✨", "Animated name effects", "Shine, glow and colour names in messages, posts and your profile."),
+    Triple("🎨", "Premium themes", "Extra looks made by the studio, in the Theme studio."),
+    Triple("🖼️", "App icon packs", "Gold, Ice and Rose launcher icons."),
+    Triple("🏅", "Premium badge", "A badge next to your name in community and leaderboards."),
   )
+  val pulse = rememberInfiniteTransition(label = "premium-pulse")
+  val glow by pulse.animateFloat(
+    0.86f, 1.08f,
+    infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Reverse),
+    label = "premium-glow",
+  )
+  val trialFraction = if (ui.trialActive) {
+    ((ui.trialUntil - ui.now) / (7f * 86_400_000f)).coerceIn(0f, 1f)
+  } else 0f
 
   Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
       IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
-      Text("Premium", style = MaterialTheme.typography.titleLarge)
+      Text("Premium", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+      Pill(
+        when {
+          ui.isTrial -> "Trial · ${ui.trialDaysLeft}d"
+          premium -> "Active"
+          ui.trialUsed -> "Trial ended"
+          else -> "Free plan"
+        },
+        filled = premium,
+      )
     }
     Column(
       Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      Spacer(Modifier.height(16.dp))
+      Spacer(Modifier.height(14.dp))
       Box(
-        Modifier.size(88.dp).clip(CircleShape)
+        Modifier.size(96.dp).clip(CircleShape)
           .background(MaterialTheme.colorScheme.primary)
           .enterFade(0),
         contentAlignment = Alignment.Center,
       ) {
-        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(40.dp))
+        Icon(
+          Icons.Rounded.AutoAwesome, contentDescription = null,
+          tint = MaterialTheme.colorScheme.onPrimary,
+          modifier = Modifier.size(42.dp).graphicsLayer { scaleX = glow; scaleY = glow },
+        )
       }
       Spacer(Modifier.height(18.dp))
       Text(
-        if (profile?.hasPremium == true) "You're Premium" else "Stand out, quietly",
+        when {
+          ui.isTrial -> "Your free trial is on"
+          premium -> "You're Premium"
+          else -> "7 days free trial?"
+        },
         modifier = Modifier.enterFade(70),
         style = MaterialTheme.typography.displayLarge, fontSize = 34.sp, textAlign = TextAlign.Center,
       )
       Text(
-        if (profile?.hasPremium == true) "Everything below is already active on your account."
-        else "Premium is included with studio memberships. Ask the team to activate it for your account.",
+        when {
+          ui.isTrial -> "Every Premium perk is unlocked for your trial."
+          premium -> "Everything below is already active on your account."
+          ui.trialUsed -> "Your free trial has ended. Get Premium on Telegram to unlock every perk again."
+          else -> "Try every Premium perk free for 7 days. The trial starts now and ends by itself."
+        },
         modifier = Modifier.enterFade(130).padding(top = 8.dp),
         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
       )
-      Spacer(Modifier.height(24.dp))
+      Spacer(Modifier.height(20.dp))
 
+      // Trial / status card
+      GlassCard(Modifier.fillMaxWidth().enterFade(170)) {
+        when {
+          ui.isTrial -> {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Column(Modifier.weight(1f)) {
+                Text("Free trial active", style = MaterialTheme.typography.titleMedium)
+                Text(
+                  "${ui.trialDaysLeft} ${if (ui.trialDaysLeft == 1) "day" else "days"} left",
+                  color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 22.sp,
+                )
+              }
+              Pill("Ends by itself", filled = true)
+            }
+            Spacer(Modifier.height(12.dp))
+            Box(
+              Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.surface)
+            ) {
+              Box(
+                Modifier.fillMaxWidth(trialFraction.coerceAtLeast(0.04f)).height(8.dp)
+                  .clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
+              )
+            }
+            Text(
+              "When the 7 days finish, Premium turns off automatically. Your study data stays the same.",
+              color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp,
+              modifier = Modifier.padding(top = 10.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+              onClick = onOpenAppearance,
+              modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(14.dp),
+            ) { Text("Open Theme studio", fontWeight = FontWeight.Bold) }
+          }
+          premium -> {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Icon(Icons.Rounded.Verified, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+              Spacer(Modifier.width(10.dp))
+              Column(Modifier.weight(1f)) {
+                Text("Premium is active", style = MaterialTheme.typography.titleMedium)
+                Text("Plan: ${ui.premiumSource}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+              }
+            }
+            Spacer(Modifier.height(12.dp))
+            Button(
+              onClick = onOpenAppearance,
+              modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(14.dp),
+            ) { Text("Use your perks in Theme studio", fontWeight = FontWeight.Bold) }
+          }
+          ui.trialUsed -> {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+              Spacer(Modifier.width(10.dp))
+              Column(Modifier.weight(1f)) {
+                Text("Free trial ended", style = MaterialTheme.typography.titleMedium)
+                Text("The 7-day trial was already used on this device.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+              }
+            }
+          }
+          else -> {
+            Text("Start your 7-day free trial", style = MaterialTheme.typography.titleMedium)
+            Text(
+              "No payment is needed. You get every perk now and the trial ends by itself after 7 days.",
+              color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp,
+              modifier = Modifier.padding(top = 4.dp),
+            )
+            Spacer(Modifier.height(14.dp))
+            Button(
+              onClick = { vm.startTrial() },
+              modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp),
+            ) { Text("Start 7-day free trial", fontWeight = FontWeight.Bold) }
+          }
+        }
+      }
+      Spacer(Modifier.height(22.dp))
+
+      androidx.compose.material3.Text(
+        "What you get", modifier = Modifier.fillMaxWidth(),
+        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, fontSize = 17.sp,
+      )
+      Spacer(Modifier.height(10.dp))
       perks.forEachIndexed { index, (emoji, title, body) ->
-        GlassCard(Modifier.fillMaxWidth().padding(bottom = 10.dp).enterFade(index * 60)) {
+        GlassCard(Modifier.fillMaxWidth().padding(bottom = 10.dp).enterFade(200 + index * 55)) {
           Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(emoji, fontSize = 22.sp)
+            Box(
+              Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+              contentAlignment = Alignment.Center,
+            ) { Text(emoji, fontSize = 19.sp) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
               Text(title, style = MaterialTheme.typography.titleMedium, fontSize = 14.sp)
               Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
             }
+            Icon(
+              if (premium) Icons.Rounded.Check else Icons.Rounded.Lock,
+              contentDescription = if (premium) "Unlocked" else "Locked",
+              tint = if (premium) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(17.dp),
+            )
           }
         }
       }
 
-      Spacer(Modifier.height(14.dp))
+      Spacer(Modifier.height(10.dp))
       Button(
         onClick = {
           runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/studikitesz"))) }
         },
-        modifier = Modifier.enterFade(280).fillMaxWidth().height(54.dp),
+        modifier = Modifier.enterFade(420).fillMaxWidth().height(54.dp),
         shape = RoundedCornerShape(18.dp),
       ) {
         Text(
-          if (profile?.hasPremium == true) "Open the studio channel" else "Request Premium on Telegram",
+          if (premium) "Open the studio channel" else "Get Premium on Telegram",
           fontWeight = FontWeight.Bold,
         )
       }
