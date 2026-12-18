@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Groups
@@ -237,6 +238,7 @@ fun AppRoot(
                 Route.Premium -> PremiumScreen(
                   vm = vm,
                   onBack = { back() },
+                  onOpenAppearance = { go(Route.Appearance) },
                 )
                 is Route.Call -> CallScreen(
                   vm = vm,
@@ -249,6 +251,13 @@ fun AppRoot(
               }
             }
           }
+        }
+
+        if (ui.gate == Gate.READY && !ui.hasPremiumAccess && !ui.trialUsed && !ui.trialAskDismissed) {
+          TrialAskDialog(
+            onStart = { vm.startTrial() },
+            onDismiss = { vm.dismissTrialAsk() },
+          )
         }
 
         SnackbarHost(
@@ -356,6 +365,7 @@ private fun MainTabs(
             onOpenPlayer = onOpenPlayer,
             onNotifications = onNotifications,
             onAppearance = onAppearance,
+            onPremium = onPremium,
           )
           1 -> ExploreScreen(vm, onOpenBatch, onOpenPlayer)
           2 -> CommunityScreen(vm, onOpenChat)
@@ -374,6 +384,36 @@ private fun MainTabs(
       }
     }
   }
+}
+
+@Composable
+private fun TrialAskDialog(onStart: () -> Unit, onDismiss: () -> Unit) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        Icons.Rounded.AutoAwesome,
+        contentDescription = null,
+        tint = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+      )
+    },
+    title = { Text("7 days free trial?", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) },
+    text = {
+      Text(
+        "Try every Premium perk free for 7 days: animated name effects, Premium themes, app icon packs and badges. The trial starts now and ends by itself after 7 days. No payment is needed.",
+        textAlign = TextAlign.Center,
+      )
+    },
+    confirmButton = {
+      Button(onClick = onStart, shape = RoundedCornerShape(16.dp)) {
+        Text("Start 7-day free trial", fontWeight = FontWeight.Bold)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Not now") }
+    },
+    shape = RoundedCornerShape(26.dp),
+  )
 }
 
 @Composable
